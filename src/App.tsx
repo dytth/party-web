@@ -222,11 +222,17 @@ export const App: React.FC = () => {
     peer.once('open', () => {
       clearTimeout(hostTimeout);
       roomOpened = true;
-      setRoomCode(codeToUse);
       const restored = initialPlayers.map((p) => ({ ...p, isOnline: false }));
+      const safeStage = (stage === 'HOST_GAME_SPY' && !restoredGameState) || (stage === 'HOST_GAME_SUITE' && !restoredSuiteState) ? 'HOST_LOBBY' : stage;
+      roomCodeRef.current = codeToUse;
+      playersRef.current = restored;
+      game1HostStateRef.current = restoredGameState;
+      suiteHostStateRef.current = restoredSuiteState;
+      currentViewRef.current = safeStage;
+
+      setRoomCode(codeToUse);
       setPlayers(restored);
       setIsLoading(false);
-      const safeStage = (stage === 'HOST_GAME_SPY' && !restoredGameState) || (stage === 'HOST_GAME_SUITE' && !restoredSuiteState) ? 'HOST_LOBBY' : stage;
       setGame1HostState(restoredGameState);
       setSuiteHostState(restoredSuiteState);
       setCurrentView(safeStage);
@@ -427,6 +433,7 @@ export const App: React.FC = () => {
       const conn = peer.connect(targetPeerId, { reliable: true });
 
       conn.on('open', () => {
+        if (attempt.signal.aborted) return;
         playerConnRef.current = conn;
 
         conn.send({
@@ -448,7 +455,13 @@ export const App: React.FC = () => {
           setReconnectAttempt(0);
           setRoomCode(targetCode);
           setPlayerName(nameToUse);
-          if (currentViewRef.current !== 'PLAYER_GAME_SPY' && currentViewRef.current !== 'PLAYER_GAME_SUITE') {
+          const currentView = currentViewRef.current;
+          const isInGame = currentView === 'PLAYER_GAME_SPY' || currentView === 'PLAYER_GAME_SUITE';
+          const keepCurrentGame = (currentView === 'PLAYER_GAME_SPY' && msg.stage === 'HOST_GAME_SPY') ||
+            (currentView === 'PLAYER_GAME_SUITE' && msg.stage === 'HOST_GAME_SUITE');
+          if (!isInGame || (msg.stage && !keepCurrentGame)) {
+            setGame1ClientState(null);
+            setSuiteClientState(null);
             setCurrentView('PLAYER_WAITING');
           }
 
