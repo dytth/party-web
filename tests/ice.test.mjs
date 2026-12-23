@@ -13,17 +13,53 @@ const env = { TURN_KEY_ID: 'test-id', TURN_KEY_API_TOKEN: 'server-only-test-toke
 test('client receives short-lived TURN credentials through the Pages function', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.method, 'POST');
-    if (url === '/api/ice-servers') return onRequestPost({ env });
+    if (url === '/api/ice-servers') {
+      return onRequestPost({
+        request: new Request('https://party.circuscyber.com/api/ice-servers', {
+          method: 'POST',
+          headers: { Origin: 'https://party.circuscyber.com', 'Sec-Fetch-Site': 'same-origin' },
+        }),
+        env,
+      });
+    }
     assert.equal(url, 'https://rtc.live.cloudflare.com/v1/turn/keys/test-id/credentials/generate-ice-servers');
     assert.equal(options.headers.Authorization, `Bearer ${env.TURN_KEY_API_TOKEN}`);
-    assert.deepEqual(JSON.parse(options.body), { ttl: 86400 });
+    assert.deepEqual(JSON.parse(options.body), { ttl: 14400 });
     return Response.json({ iceServers: [relay, { urls: 'turn:invalid.example' }] }, { status: 201 });
   });
 
   const config = await loadIceConfiguration(new AbortController().signal);
-  assert.equal(config.iceServers.length, 3);
-  assert.deepEqual(config.iceServers[2], { ...relay, urls: [relay.urls[0], relay.urls[2]] });
+  assert.equal(config.iceServers.length, 4);
+  assert.deepEqual(config.iceServers[3], { ...relay, urls: [relay.urls[0], relay.urls[2]] });
   assert.equal(JSON.stringify(config).includes(env.TURN_KEY_API_TOKEN), false);
+});
+
+test('cross-site requests are rejected without requesting Cloudflare credentials', async (t) => {
+  let upstreamCalled = false;
+  t.mock.method(globalThis, 'fetch', async () => {
+    upstreamCalled = true;
+    return Response.json({ iceServers: [] });
+  });
+
+  const badOrigin = await onRequestPost({
+    request: new Request('https://party.circuscyber.com/api/ice-servers', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+    }),
+    env,
+  });
+  assert.equal(badOrigin.status, 403);
+  assert.equal(badOrigin.headers.get('Cache-Control'), 'no-store');
+
+  const crossSite = await onRequestPost({
+    request: new Request('https://party.circuscyber.com/api/ice-servers', {
+      method: 'POST',
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    }),
+    env,
+  });
+  assert.equal(crossSite.status, 403);
+  assert.equal(upstreamCalled, false);
 });
 
 test('unconfigured relay falls back to STUN without requesting Cloudflare credentials', async (t) => {
@@ -35,7 +71,7 @@ test('unconfigured relay falls back to STUN without requesting Cloudflare creden
   });
 
   const config = await loadIceConfiguration(new AbortController().signal);
-  assert.equal(config.iceServers.length, 2);
+  assert.equal(config.iceServers.length, 3);
   assert.ok(config.iceServers.every(({ urls }) => urls.startsWith('stun:')));
 });
 
